@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BolhaScraper — search & export bolha.com listings</title>
+    <meta name="description" content="Fast search over bolha.com listings with one-click Excel/CSV export including photos, details and prices." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff6b1a'/%3E%3Ctext x='16' y='23' font-family='Arial,sans-serif' font-weight='800' font-size='19' text-anchor='middle' fill='white'%3EB%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="BolhaScraper home">
+        <span class="logo" aria-hidden="true">B</span>
+        <span class="brand-text">
+          <strong>BolhaScraper</strong>
+          <small>fast search &amp; export from bolha.com</small>
+        </span>
+      </a>
+      <form id="search-form" class="search" role="search">
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 1 0 4.73 13.32l4.72 4.73 1.42-1.42-4.73-4.72A7.5 7.5 0 0 0 10.5 3Zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Z"/></svg>
+        <input
+          id="q"
+          name="q"
+          type="search"
+          placeholder="Search bolha.com listings… e.g. iphone, passat, kolo, smuči"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-label="Search query"
+        />
+        <button type="submit" class="btn btn-primary">Search</button>
+      </form>
+    </header>
+
+    <section class="controls" aria-label="Filters and export">
+      <div class="filters">
+        <label class="field">
+          <span>Sort</span>
+          <select id="sort">
+            <option value="relevance">Relevance</option>
+            <option value="new">Newest first</option>
+            <option value="old">Oldest first</option>
+            <option value="cheap">Cheapest first</option>
+            <option value="expensive">Most expensive first</option>
+          </select>
+        </label>
+        <div class="field price-field">
+          <span>Price (€)</span>
+          <div class="price-inputs">
+            <input id="price-min" type="number" min="0" step="1" placeholder="min" aria-label="Minimum price" />
+            <span aria-hidden="true">–</span>
+            <input id="price-max" type="number" min="0" step="1" placeholder="max" aria-label="Maximum price" />
+          </div>
+        </div>
+        <div class="field">
+          <span>Condition</span>
+          <div class="chip-row">
+            <label class="chip"><input type="checkbox" name="condition" value="new" /><span>novo</span></label>
+            <label class="chip"><input type="checkbox" name="condition" value="used" /><span>rabljeno</span></label>
+            <label class="chip"><input type="checkbox" name="condition" value="defective" /><span>pokvarjeno</span></label>
+          </div>
+        </div>
+        <label class="field checkbox-field">
+          <input id="images-only" type="checkbox" />
+          <span>With images only</span>
+        </label>
+      </div>
+      <div class="export-actions">
+        <button id="export-xlsx" class="btn btn-primary" type="button" title="Export the full result set to an Excel file with photos, details and prices">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17V3ZM5 19h14v2H5v-2Z"/></svg>
+          Export Excel
+        </button>
+        <button id="export-csv" class="btn" type="button" title="Export the full result set as CSV (comma separated, image URLs included)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17V3ZM5 19h14v2H5v-2Z"/></svg>
+          Export CSV
+        </button>
+        <label class="embed-toggle" title="Embed the main product photo into the Excel sheet (slower for large exports)">
+          <input id="embed-images" type="checkbox" checked />
+          <span>photos in Excel</span>
+        </label>
+      </div>
+    </section>
+
+    <section id="summary" class="summary" aria-live="polite"></section>
+    <main id="results" class="grid" aria-live="polite"></main>
+    <section id="landing" class="landing">
+      <h1>Search bolha.com. Fast. Export everything.</h1>
+      <p>
+        Type a product above to search live bolha.com listings. When you find the right query, export
+        <strong>all</strong> results — titles, prices, descriptions, attributes, sellers, all photo URLs
+        and embedded thumbnails — to Excel or CSV and hand the file to an AI to pick the best ones.
+      </p>
+      <div class="examples">
+        <span>Try:</span>
+        <button class="example" type="button" data-q="iphone">iphone</button>
+        <button class="example" type="button" data-q="kolo">kolo</button>
+        <button class="example" type="button" data-q="smuči">smuči</button>
+        <button class="example" type="button" data-q="passat">passat</button>
+        <button class="example" type="button" data-q="stanovanje ljubljana">stanovanje ljubljana</button>
+        <button class="example" type="button" data-q="prenosnik">prenosnik</button>
+      </div>
+    </section>
+    <div id="pager" class="pager"></div>
+
+    <aside id="job-panel" class="job-panel" hidden aria-live="polite">
+      <div class="job-head">
+        <strong id="job-title">Working…</strong>
+        <button id="job-dismiss" class="icon-btn" type="button" aria-label="Dismiss" hidden>✕</button>
+      </div>
+      <div id="job-message" class="job-message"></div>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="job-progress">
+        <div id="job-bar" class="progress-bar"></div>
+      </div>
+      <div class="job-foot">
+        <a id="job-download" class="btn btn-small btn-primary" hidden download>Download again</a>
+        <button id="job-cancel" class="btn btn-small btn-ghost" type="button">Cancel</button>
+      </div>
+    </aside>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
