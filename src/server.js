@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { bolha, mapPool, DETAIL_CONCURRENCY, MAX_PAGES } from './bolha.js';
-import { normalizeSearchItem, normalizeDetail, buildExportRow } from './normalize.js';
+import { normalizeSearchItem, normalizeDetail, buildExportRow, sortListings } from './normalize.js';
 import * as store from './store.js';
 import { buildCsv, buildXlsx } from './exporter.js';
 import * as jobs from './jobs.js';
@@ -33,6 +33,16 @@ function toIntOrNull(v) {
   return n === null ? null : Math.trunc(n);
 }
 
+// Bolha's search has no date parameter; we scan its date-sorted (sort=new) pages and stop at the cutoff.
+const DATE_RANGES = {
+  '24h': 24 * 3600 * 1000,
+  '7d': 7 * 24 * 3600 * 1000,
+  '30d': 30 * 24 * 3600 * 1000,
+  '90d': 90 * 24 * 3600 * 1000,
+};
+
+const flag = (v) => v === true || v === '1' || v === 'true' || v === 'on';
+
 function parseFilters(src = {}) {
   const q = String(src.q ?? src.keywords ?? '').trim().slice(0, 200);
   const sort = ['relevance', 'new', 'old', 'cheap', 'expensive', 'distance'].includes(src.sort)
@@ -42,21 +52,36 @@ function parseFilters(src = {}) {
   if (Array.isArray(src.condition)) condition = src.condition.map(String);
   else if (typeof src.condition === 'string' && src.condition.trim()) condition = src.condition.split(',');
   condition = [...new Set(condition.filter((c) => ['new', 'used', 'defective'].includes(c)))].sort();
-  const imagesOnly =
-    src.imagesOnly === true || src.imagesOnly === '1' || src.imagesOnly === 'true' || src.imagesOnly === 'on';
+  const dateRange = Object.hasOwn(DATE_RANGES, src.dateRange) ? src.dateRange : '';
   return {
     q,
     sort,
     priceMin: toNumberOrNull(src.priceMin ?? src.price_min),
     priceMax: toNumberOrNull(src.priceMax ?? src.price_max),
     condition,
-    imagesOnly,
+    imagesOnly: flag(src.imagesOnly),
     categoryId: toIntOrNull(src.categoryId),
+    dateRange,
+    titleOnly: flag(src.titleOnly),
+    onlinePayment: flag(src.onlinePayment),
+    locationId: toIntOrNull(src.locationId),
   };
 }
 
 function filtersKey(f) {
-  return JSON.stringify([f.q, f.sort, f.priceMin, f.priceMax, f.condition, f.imagesOnly, f.categoryId]);
+  return JSON.stringify([
+    f.q,
+    f.sort,
+    f.priceMin,
+    f.priceMax,
+    f.condition,
+    f.imagesOnly,
+    f.categoryId,
+    f.dateRange,
+    f.titleOnly,
+    f.onlinePayment,
+    f.locationId,
+  ]);
 }
 
 function assertFilters(f) {
@@ -98,7 +123,110 @@ function normalizePageData(pd, page) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Date-range filtering
+// Bolha has no date parameter, but `sort=new` returns listings strictly newest-first,
+// so we scan pages until we hit listings older than the cutoff, then sort/paginate locally.
+// ---------------------------------------------------------------------------
+
+async function collectDateWindow(filters, { isCancelled, onProgress } = {}) {
+  const cutoff = Date.now() - DATE_RANGES[filters.dateRange];
+  const scanFilters = { ...filters, sort: 'new' };
+  const map = new Map();
+
+  const addRaw = (raw, promoted) => {
+    const ts = raw.createdAt ? new Date(raw.createdAt).getTime() : NaN;
+    if (!Number.isFinite(ts) || ts < cutoff) return false;
+    const n = normalizeSearchItem(raw, { promoted });
+    const existing = map.get(n.id);
+    if (!existing) map.set(n.id, n);
+    else if (promoted && !existing.isPromoted) existing.isPromoted = true;
+    return true;
+  };
+  // Returns true when this page reached listings older than the cutoff (scan can stop).
+  const processPage = (pd) => {
+    // Promoted listings are injected separately and can be older than the cutoff.
+    for (const raw of pd.promotedListings || []) addRaw(raw, true);
+    let boundary = false;
+    for (const raw of pd.regularListings || []) {
+      if (!addRaw(raw, false)) boundary = true;
+    }
+    return boundary;
+  };
+  const fetchPage = async (p) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await bolha.searchRaw(scanFilters, p);
+      } catch (e) {
+        if (attempt === 1) throw new Error(`Failed to fetch result page ${p}: ${e.message}`);
+        await sleep(300);
+      }
+    }
+  };
+
+  const first = await fetchPage(1);
+  const totalPages = Math.min(Number(first.totalPageCount) || 1, MAX_PAGES);
+  let stop = processPage(first);
+  let done = 1;
+  if (onProgress) onProgress({ done, total: totalPages });
+
+  for (let start = 2; start <= totalPages && !stop; start += PAGE_CONCURRENCY) {
+    if (isCancelled && isCancelled()) return { cancelled: true, items: [], total: 0 };
+    const wave = [];
+    for (let p = start; p < start + PAGE_CONCURRENCY && p <= totalPages; p++) wave.push(p);
+    const results = await Promise.all(
+      wave.map(async (p) => {
+        try {
+          return { p, pd: await fetchPage(p) };
+        } catch (e) {
+          return { p, error: e.message };
+        }
+      }),
+    );
+    for (const r of results.sort((a, b) => a.p - b.p)) {
+      if (r.error) throw new Error(r.error);
+      done = r.p;
+      if (processPage(r.pd)) {
+        stop = true;
+        break;
+      }
+    }
+    if (onProgress) onProgress({ done, total: totalPages });
+    if (!stop && start + PAGE_CONCURRENCY <= totalPages) await sleep(60);
+  }
+
+  const items = sortListings([...map.values()], filters.sort);
+  return { items, total: items.length };
+}
+
+async function getDateWindow(filters, opts = {}) {
+  const key = `${filtersKey(filters)}|window`;
+  const cached = store.getPageCache(key);
+  if (cached) return { window: cached, cached: true };
+  const win = await collectDateWindow(filters, opts);
+  if (!win.cancelled) store.setPageCache(key, win);
+  return { window: win, cached: false };
+}
+
+async function searchDateWindowPage(filters, page) {
+  const { window: win, cached } = await getDateWindow(filters);
+  const perPage = 25;
+  const totalPages = Math.ceil(win.items.length / perPage);
+  const start = (page - 1) * perPage;
+  const items = win.items.slice(start, start + perPage);
+  return {
+    items,
+    regularCount: items.length,
+    promotedCount: 0,
+    total: win.items.length,
+    totalPages,
+    page,
+    cached,
+  };
+}
+
 async function searchOnePage(filters, page) {
+  if (filters.dateRange) return searchDateWindowPage(filters, page);
   const key = `${filtersKey(filters)}|page:${page}`;
   const cached = store.getPageCache(key);
   if (cached) return { ...cached, cached: true };
@@ -109,6 +237,34 @@ async function searchOnePage(filters, page) {
 }
 
 async function collectAllListings(filters, jobId) {
+  if (filters.dateRange) {
+    jobs.updateJob(jobId, {
+      phase: 'listings',
+      done: 0,
+      total: 1,
+      message: `Scanning listings from the selected date range (${filters.dateRange})`,
+    });
+    const { window: win } = await getDateWindow(filters, {
+      isCancelled: () => jobs.isCancelled(jobId),
+      onProgress: ({ done, total }) => {
+        jobs.updateJob(jobId, {
+          phase: 'listings',
+          done: Math.min(done, total),
+          total,
+          message: `Scanning recent listings (page ${done}/${total})`,
+        });
+      },
+    });
+    if (win.cancelled) return { items: [], total: 0, totalPages: 0, lastPage: 0, cancelled: true };
+    jobs.updateJob(jobId, {
+      phase: 'listings',
+      done: 1,
+      total: 1,
+      message: `Collected ${win.items.length} listings in the date range`,
+    });
+    return { items: win.items, total: win.items.length, totalPages: 1, lastPage: 1 };
+  }
+
   const first = await searchOnePage(filters, 1);
   const totalPages = Math.min(first.totalPages || 1, MAX_PAGES);
   const map = new Map();
@@ -390,7 +546,12 @@ app.get('/api/search', async (req, res) => {
 
 app.get('/api/aggregations', async (req, res) => {
   const filters = parseFilters(req.query);
-  const agg = await bolha.aggregations(filters);
+  const key = `agg:${JSON.stringify([filters.q, filters.categoryId])}`;
+  let agg = store.getPageCache(key, 3600 * 1000);
+  if (!agg) {
+    agg = await bolha.aggregations(filters);
+    store.setPageCache(key, agg);
+  }
   res.json(agg);
 });
 

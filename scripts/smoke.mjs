@@ -93,6 +93,30 @@ async function main() {
   const cached = await getJson(`/api/search?${qs}`);
   check('repeat search served from cache', cached.cached === true && Date.now() - t0 < 200, `${Date.now() - t0} ms`);
 
+  // 1b) Filters: title-only, online payment, date range
+  const baseAll = await getJson('/api/search?q=iphone');
+  const titleOnly = await getJson(`/api/search?q=iphone&titleOnly=1`);
+  check(
+    'title-only filter narrows results',
+    titleOnly.total > 0 && titleOnly.total < baseAll.total,
+    `titleOnly=${titleOnly.total} vs base=${baseAll.total}`,
+  );
+  const onlinePay = await getJson(`/api/search?q=iphone&onlinePayment=1`);
+  check('online payment filter returns listings', onlinePay.total > 0, `${onlinePay.total} results`);
+  const cutoff7d = Date.now() - 7 * 24 * 3600 * 1000;
+  const dateSearch = await getJson(`/api/search?q=${encodeURIComponent('iphone')}&dateRange=7d&sort=cheap`);
+  const dateItems = dateSearch.items || [];
+  const allWithin7d = dateItems.length > 0 && dateItems.every((it) => it.createdAt && new Date(it.createdAt).getTime() >= cutoff7d);
+  const pricesAsc = dateItems
+    .map((it) => it.price)
+    .filter((p) => typeof p === 'number')
+    .every((p, i, arr) => i === 0 || arr[i - 1] <= p);
+  check(
+    'date range filter (7d) + sort by price',
+    allWithin7d && pricesAsc && dateSearch.total > 0 && dateSearch.total < baseAll.total,
+    `${dateSearch.total} listings within 7 days (base ${baseAll.total}), price ascending=${pricesAsc}`,
+  );
+
   // 2) Load all
   t0 = Date.now();
   const allJob = await postJson('/api/jobs/all', filters);

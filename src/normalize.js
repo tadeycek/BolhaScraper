@@ -232,6 +232,31 @@ export function normalizeDetail(pd) {
   };
 }
 
+/** Sort normalized search listings the way Bolha's sort options do. */
+export function sortListings(items, sort) {
+  const arr = [...items];
+  const ts = (x) => (x.createdAt ? new Date(x.createdAt).getTime() : 0);
+  const price = (x) => (typeof x.price === 'number' && Number.isFinite(x.price) ? x.price : null);
+  const byNewest = (a, b) => ts(b) - ts(a);
+  if (sort === 'old') {
+    arr.sort((a, b) => ts(a) - ts(b));
+  } else if (sort === 'cheap' || sort === 'expensive') {
+    const dir = sort === 'cheap' ? 1 : -1;
+    arr.sort((a, b) => {
+      const pa = price(a);
+      const pb = price(b);
+      if (pa === null && pb === null) return byNewest(a, b);
+      if (pa === null) return 1; // price on request / hidden go last
+      if (pb === null) return -1;
+      return (pa - pb) * dir || byNewest(a, b);
+    });
+  } else {
+    // 'new', 'relevance' and 'distance' (without a geo origin) use newest-first.
+    arr.sort(byNewest);
+  }
+  return arr;
+}
+
 /** Export column order. */
 export const EXPORT_COLUMNS = [
   { key: 'id', header: 'id', width: 11 },

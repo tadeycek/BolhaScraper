@@ -4,7 +4,19 @@ const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 const state = {
-  filters: { q: '', sort: 'relevance', priceMin: null, priceMax: null, condition: [], imagesOnly: false },
+  filters: {
+    q: '',
+    sort: 'relevance',
+    priceMin: null,
+    priceMax: null,
+    condition: [],
+    imagesOnly: false,
+    dateRange: '',
+    categoryId: null,
+    locationId: null,
+    titleOnly: false,
+    onlinePayment: false,
+  },
   page: 1,
   total: 0,
   totalPages: 0,
@@ -28,6 +40,66 @@ const esc = (s) =>
 
 const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
 
+const categoryNames = new Map();
+const locationNames = new Map();
+let aggLoadedFor = '';
+
+function fillFilterSelects(data) {
+  const catSel = $('#category');
+  const locSel = $('#location');
+  const prevCat = catSel.value;
+  const prevLoc = locSel.value;
+
+  for (const g of data.categories || []) {
+    for (const c of g.choices || []) {
+      if (c.id != null) categoryNames.set(String(c.id), c.title || `Category #${c.id}`);
+    }
+  }
+  for (const l of data.locations || []) {
+    if (l.id != null) locationNames.set(String(l.id), l.label || `Location #${l.id}`);
+  }
+
+  const catParts = ['<option value="">All categories</option>'];
+  for (const g of data.categories || []) {
+    const choices = (g.choices || []).filter((c) => c.id != null);
+    if (!choices.length) continue;
+    if (g.title) catParts.push(`<optgroup label="${esc(g.title)}">`);
+    for (const c of choices) {
+      const count = c.listingsCountFormatted ? ` (${esc(c.listingsCountFormatted)})` : '';
+      catParts.push(`<option value="${esc(c.id)}">${esc(c.title || 'Category')}${count}</option>`);
+    }
+    if (g.title) catParts.push('</optgroup>');
+  }
+  catSel.innerHTML = catParts.join('');
+  setSelectWithFallback(catSel, prevCat, categoryNames.get(prevCat));
+
+  const locParts = ['<option value="">All locations</option>'];
+  for (const l of data.locations || []) {
+    if (l.id == null) continue;
+    const count = l.listingsCountFormatted ? ` (${esc(l.listingsCountFormatted)})` : '';
+    locParts.push(`<option value="${esc(l.id)}">${esc(l.label || 'Location')}${count}</option>`);
+  }
+  locSel.innerHTML = locParts.join('');
+  setSelectWithFallback(locSel, prevLoc, locationNames.get(prevLoc));
+}
+
+async function ensureAggregations(q) {
+  if (!q || q === aggLoadedFor) return;
+  aggLoadedFor = q;
+  try {
+    const r = await fetch(`/api/aggregations?q=${encodeURIComponent(q)}`);
+    if (!r.ok) {
+      if (aggLoadedFor === q) aggLoadedFor = '';
+      return;
+    }
+    const data = await r.json();
+    if ($('#q').value.trim() !== q) return; // stale response
+    fillFilterSelects(data);
+  } catch {
+    if (aggLoadedFor === q) aggLoadedFor = '';
+  }
+}
+
 function numOrNull(v) {
   const s = String(v ?? '').trim();
   if (!s) return null;
@@ -36,6 +108,8 @@ function numOrNull(v) {
 }
 
 function readFilters() {
+  const cat = $('#category').value;
+  const loc = $('#location').value;
   return {
     q: $('#q').value.trim(),
     sort: $('#sort').value,
@@ -43,7 +117,25 @@ function readFilters() {
     priceMax: numOrNull($('#price-max').value),
     condition: $$('input[name="condition"]:checked').map((el) => el.value),
     imagesOnly: $('#images-only').checked,
+    dateRange: $('#date-range').value || '',
+    categoryId: cat ? Number(cat) : null,
+    locationId: loc ? Number(loc) : null,
+    titleOnly: $('#title-only').checked,
+    onlinePayment: $('#online-payment').checked,
   };
+}
+
+function setSelectWithFallback(sel, value, label) {
+  sel.value = '';
+  if (value === null || value === undefined || value === '') return;
+  const v = String(value);
+  if (![...sel.options].some((o) => o.value === v)) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = label || `Selected #${v}`;
+    sel.appendChild(o);
+  }
+  sel.value = v;
 }
 
 function applyFiltersToInputs(f) {
@@ -52,9 +144,14 @@ function applyFiltersToInputs(f) {
   $('#price-min').value = f.priceMin ?? '';
   $('#price-max').value = f.priceMax ?? '';
   $('#images-only').checked = Boolean(f.imagesOnly);
+  $('#date-range').value = f.dateRange || '';
+  $('#title-only').checked = Boolean(f.titleOnly);
+  $('#online-payment').checked = Boolean(f.onlinePayment);
   for (const el of $$('input[name="condition"]')) {
     el.checked = (f.condition || []).includes(el.value);
   }
+  setSelectWithFallback($('#category'), f.categoryId ?? '', categoryNames.get(String(f.categoryId)) || `Category #${f.categoryId}`);
+  setSelectWithFallback($('#location'), f.locationId ?? '', locationNames.get(String(f.locationId)) || `Location #${f.locationId}`);
 }
 
 function filtersToApiParams(filters, page) {
@@ -65,6 +162,11 @@ function filtersToApiParams(filters, page) {
   if (filters.priceMax !== null) p.set('priceMax', String(filters.priceMax));
   if (filters.condition.length) p.set('condition', filters.condition.join(','));
   if (filters.imagesOnly) p.set('imagesOnly', '1');
+  if (filters.dateRange) p.set('dateRange', filters.dateRange);
+  if (filters.categoryId) p.set('categoryId', String(filters.categoryId));
+  if (filters.locationId) p.set('locationId', String(filters.locationId));
+  if (filters.titleOnly) p.set('titleOnly', '1');
+  if (filters.onlinePayment) p.set('onlinePayment', '1');
   if (page !== undefined) p.set('page', String(page));
   return p;
 }
@@ -78,6 +180,11 @@ function syncUrl() {
   if (f.priceMax !== null) p.set('priceMax', String(f.priceMax));
   if (f.condition.length) p.set('condition', f.condition.join(','));
   if (f.imagesOnly) p.set('imagesOnly', '1');
+  if (f.dateRange) p.set('dateRange', f.dateRange);
+  if (f.categoryId) p.set('categoryId', String(f.categoryId));
+  if (f.locationId) p.set('locationId', String(f.locationId));
+  if (f.titleOnly) p.set('titleOnly', '1');
+  if (f.onlinePayment) p.set('onlinePayment', '1');
   if (state.page > 1) p.set('page', String(state.page));
   const qs = p.toString();
   history.replaceState(null, '', qs ? `/?${qs}` : '/');
@@ -92,6 +199,11 @@ function readUrl() {
     priceMax: numOrNull(p.get('priceMax')),
     condition: (p.get('condition') || '').split(',').filter(Boolean),
     imagesOnly: p.get('imagesOnly') === '1',
+    dateRange: p.get('dateRange') || '',
+    categoryId: numOrNull(p.get('categoryId')),
+    locationId: numOrNull(p.get('locationId')),
+    titleOnly: p.get('titleOnly') === '1',
+    onlinePayment: p.get('onlinePayment') === '1',
     page: Math.max(1, Number(p.get('page')) || 1),
   };
 }
@@ -384,7 +496,8 @@ function renderSummary() {
   const el = $('#summary');
   const total = state.allLoaded && state.allItems ? state.allItems.length : state.total;
   if (state.loading) {
-    el.innerHTML = `<span>Searching bolha.com…</span>`;
+    const dateNote = $('#date-range').value ? ' — scanning newest listings for the date range' : '';
+    el.innerHTML = `<span>Searching bolha.com…${dateNote}</span>`;
     return;
   }
   if (!state.filters.q && !state.total) {
@@ -481,6 +594,8 @@ async function doSearch({ page = 1 } = {}) {
   state.page = page;
   state.tookMs = null;
   renderSkeletons();
+  renderSummary();
+  renderPager();
 
   try {
     const p = filtersToApiParams(filters, page);
@@ -501,6 +616,7 @@ async function doSearch({ page = 1 } = {}) {
     if (!state.items.length) {
       $('#landing').hidden = true;
     }
+    ensureAggregations(filters.q);
   } catch (e) {
     if (seq !== state.seq) return;
     state.loading = false;
@@ -646,6 +762,11 @@ function init() {
   $('#price-max').addEventListener('input', debouncedFilterSearch);
   for (const el of $$('input[name="condition"]')) el.addEventListener('change', debouncedFilterSearch);
   $('#images-only').addEventListener('change', debouncedFilterSearch);
+  for (const id of ['#date-range', '#category', '#location', '#title-only', '#online-payment']) {
+    $(id).addEventListener('change', () => {
+      if ($('#q').value.trim()) doSearch({ page: 1 });
+    });
+  }
 
   for (const el of $$('.example')) {
     el.addEventListener('click', () => {

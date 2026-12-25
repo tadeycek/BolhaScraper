@@ -239,6 +239,9 @@ class BolhaClient {
       }
     }
     if (filters.imagesOnly) p.set('adsWithImages', '1');
+    if (filters.titleOnly) p.set('dontMatchAdDescription', '1');
+    if (filters.onlinePayment) p.set('isOnlinePaymentEnabled', '1');
+    if (filters.locationId) p.set('geo[locationIds]', String(filters.locationId));
     p.set('page', String(Math.max(1, Number(page) || 1)));
     return p.toString();
   }

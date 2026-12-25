@@ -6,7 +6,9 @@ Not affiliated with bolha.com. For personal use.
 
 ## Features
 
-- **Live search** — type a query, get bolha.com listing results in a card grid (photo, title, price, location, condition, date, seller, link), with sort, price range, condition and "with images only" filters.
+- **Live search** — type a query, get bolha.com listing results in a card grid (photo, title, price, location, condition, date, seller, link).
+- **Filters** — price min/max, **published date range** (last 24 h / 7 days / 30 days / 90 days), condition (`novo` / `rabljeno` / `pokvarjeno`), with images only, **category**, **location/region**, **search title only** (don't match description), and **online payment** ("Brez skrbi"). Prices, condition, category and location use Bolha's own search parameters; the date range scans Bolha's date-sorted pages and stops at the cutoff (Bolha's search has no native date parameter), then sorts/paginates the window locally and caches it.
+- **Sort** — relevance, newest first, oldest first, cheapest first, most expensive first.
 - **Pagination** — browse page by page, or **Load all results** to pull every matching listing (Bolha's own API pages 25 at a time; we fetch them in parallel, dedupe, and cache).
 - **Export everything** — one click exports *all* results of the current search:
   - **Excel (.xlsx)** — styled sheet, frozen header, autofilter, clickable links, an "Export info" sheet, and (optionally) the main product photo embedded next to each row.
@@ -55,7 +57,7 @@ The bottleneck is not CPU or our HTTP stack — it is Bolha's anti-bot check (ne
 - SQLite caching (search pages 10 min, details 24 h), so re-searches and re-exports are near-instant,
 - batched frontend rendering (80 cards per batch, lazy images).
 
-Measured on a cold cache: a search request ~0.4 s (cached: ~2 ms); loading all 73 pages of `iphone` (1,469 unique listings) ~6 s; CSV export with details for 1,469 listings ~42 s (warm: ~1.5 s); 59-listing XLSX with 59 embedded photos ~2 s once details are cached.
+Measured on a cold cache: a search request ~0.3–0.5 s (cached: ~1–2 ms); loading all 73 pages of `iphone` (1,469 unique listings) ~6 s; CSV export with details for 1,469 listings ~42 s (warm: ~1.5 s); 59-listing XLSX with 59 embedded photos ~2 s once details are cached. Date-range searches need to scan newest-first pages up to the cutoff: `iphone` last 24 h ~1.5 s (12 pages), last 7 days ~2.1 s (22 pages), last 30 days ~4.2 s (48 pages) cold; cached window afterwards is instant.
 
 ## Export columns
 
@@ -65,9 +67,9 @@ Measured on a cold cache: a search request ~0.4 s (cached: ~2 ms); loading all 7
 
 ## API
 
-- `GET /api/search?q=&page=&sort=&priceMin=&priceMax=&condition=new,used,defective&imagesOnly=1` — one page of normalized listings + `total`, `totalPages`.
-- `GET /api/aggregations?q=` — category suggestions from Bolha.
-- `POST /api/jobs/all` — body: filters (`q`, `sort`, `priceMin`, `priceMax`, `condition[]`, `imagesOnly`) → background job that collects all pages; returns job object.
+- `GET /api/search?q=&page=&sort=&priceMin=&priceMax=&condition=new,used,defective&imagesOnly=1&dateRange=24h|7d|30d|90d&categoryId=&locationId=&titleOnly=1&onlinePayment=1` — one page of normalized listings + `total`, `totalPages`. `sort` is one of `relevance`, `new`, `old`, `cheap`, `expensive`, `distance`.
+- `GET /api/aggregations?q=` — category and location choices (with counts) from Bolha, used to populate the Category/Location dropdowns.
+- `POST /api/jobs/all` — body: filters (`q`, `sort`, `priceMin`, `priceMax`, `condition[]`, `imagesOnly`, `dateRange`, `categoryId`, `locationId`, `titleOnly`, `onlinePayment`) → background job that collects all matching listings; returns job object.
 - `POST /api/jobs/export` — body: filters + `format` (`xlsx` | `csv`) + `embedImages` (default true) + optional `limit` → export job.
 - `GET /api/jobs/:id` — progress (`phase`, `done`, `total`, `message`) and, when done, `downloadUrl`.
 - `POST /api/jobs/:id/cancel` — cancel a running job.
