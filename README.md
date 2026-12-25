@@ -116,3 +116,8 @@ src/server.js      Express API + job runners + static hosting
 public/            Vanilla JS/CSS frontend (no build step)
 scripts/smoke.mjs  End-to-end smoke test (spawns its own server)
 ```
+
+## License
+
+Copyright (c) 2026 tadeycek. BolhaScraper is available under the [MIT License](LICENSE).
+This license covers the software, not third-party listings, descriptions, or photos.
