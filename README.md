@@ -6,8 +6,9 @@ Not affiliated with bolha.com. For personal use.
 
 ## Features
 
-- **Live search** — type a query, get bolha.com listing results in a card grid (photo, title, price, location, condition, date, seller, link).
-- **Filters** — price min/max, **published date range** (last 24 h / 7 days / 30 days / 90 days), condition (`novo` / `rabljeno` / `pokvarjeno`), with images only, **category**, **location/region**, **search title only** (don't match description), and **online payment** ("Brez skrbi"). Prices, condition, category and location use Bolha's own search parameters; the date range scans Bolha's date-sorted pages and stops at the cutoff (Bolha's search has no native date parameter), then sorts/paginates the window locally and caches it.
+- **Live search** — type a query, get bolha.com listing results in a card grid (photo, title, price, location, condition, date, seller).
+- **In-app listing view** — click any card to read the full listing without leaving the app: description, photo gallery (all photos), attributes (year, mileage, brand…), seller info, location, views, published/expiry dates, and a clear **Open on bolha.com** link to the original post — so you only visit bolha.com when you actually want to contact the seller. Closes with Esc / Back / backdrop click; deep-linkable (`?q=…&listing=ID`).
+- **Filters** — price min/max, **published date range** (last 24 h / 7 days / 30 days / 90 days), condition (`novo` / `rabljeno` / `pokvarjeno`), with images only, **category**, **location/region**, **search title only** (don't match description), and **online payment** ("Brez skrbi"). Prices, condition, category and location use Bolha's own search parameters; the date range scans Bolha's date-sorted pages and stops at the cutoff (Bolha's search has no native date parameter), then sorts/paginates the window locally and caches it. On narrow screens the filters collapse behind a **Filters** button showing the active count.
 - **Sort** — relevance, newest first, oldest first, cheapest first, most expensive first.
 - **Pagination** — browse page by page, or **Load all results** to pull every matching listing (Bolha's own API pages 25 at a time; we fetch them in parallel, dedupe, and cache).
 - **Export everything** — one click exports *all* results of the current search:
@@ -68,6 +69,7 @@ Measured on a cold cache: a search request ~0.3–0.5 s (cached: ~1–2 ms); loa
 ## API
 
 - `GET /api/search?q=&page=&sort=&priceMin=&priceMax=&condition=new,used,defective&imagesOnly=1&dateRange=24h|7d|30d|90d&categoryId=&locationId=&titleOnly=1&onlinePayment=1` — one page of normalized listings + `total`, `totalPages`. `sort` is one of `relevance`, `new`, `old`, `cheap`, `expensive`, `distance`.
+- `GET /api/listing/:id?url=<listingUrl>` — full details for one listing (description, all photo URLs, attributes, seller, views, dates, location), cached 24 h. `url` enables the API slug and the HTML fallback; only `https://www.bolha.com/...` URLs are accepted.
 - `GET /api/aggregations?q=` — category and location choices (with counts) from Bolha, used to populate the Category/Location dropdowns.
 - `POST /api/jobs/all` — body: filters (`q`, `sort`, `priceMin`, `priceMax`, `condition[]`, `imagesOnly`, `dateRange`, `categoryId`, `locationId`, `titleOnly`, `onlinePayment`) → background job that collects all matching listings; returns job object.
 - `POST /api/jobs/export` — body: filters + `format` (`xlsx` | `csv`) + `embedImages` (default true) + optional `limit` → export job.
@@ -89,6 +91,10 @@ Measured on a cold cache: a search request ~0.3–0.5 s (cached: ~1–2 ms); loa
 | `MAX_PAGES` | `3000` | safety cap on pages per query |
 | `PAGE_CONCURRENCY` | `5` | parallel result-page fetches |
 | `DETAIL_CONCURRENCY` | `8` | parallel detail fetches |
+
+## UI & accessibility
+
+CSS design tokens define the light and dark themes; all text meets WCAG 2.2 AA contrast (4.5:1 body, 3:1 large), controls are keyboard accessible with visible focus rings, the listing dialog traps focus and closes with Esc/Back, cards are a single tab stop, and the layout reflows down to 320 px without horizontal scrolling. Measured with the `design-qa` rendered audit across desktop, 320 px, mobile, dark mode and the open dialog: zero blockers or high findings (only deliberate 2-line title / seller ellipsis warnings on mobile, with the full text in the listing view).
 
 ## Notes & limitations
 

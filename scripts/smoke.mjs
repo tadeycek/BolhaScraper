@@ -93,6 +93,24 @@ async function main() {
   const cached = await getJson(`/api/search?${qs}`);
   check('repeat search served from cache', cached.cached === true && Date.now() - t0 < 200, `${Date.now() - t0} ms`);
 
+  // 1a) In-app listing detail endpoint
+  const detailRes = first?.id && first?.url
+    ? await getJson(`/api/listing/${first.id}?url=${encodeURIComponent(first.url)}`)
+    : null;
+  const det = detailRes?.detail;
+  check(
+    'listing detail returns description and photos',
+    Boolean(det && det.detailOk && Array.isArray(det.photos) && typeof det.description === 'string' && (det.description.length > 0 || det.photos.length > 0)),
+    det ? `photos=${det.photos.length}, description=${det.description.length} chars, attributes=${(det.attributes || []).length}` : 'no detail',
+  );
+  let badDetail = 0;
+  try {
+    await getJson('/api/listing/not-a-number');
+  } catch (e) {
+    badDetail = Number(String(e.message).match(/HTTP (\d+)/)?.[1] || 0);
+  }
+  check('invalid listing id rejected with 400', badDetail === 400);
+
   // 1b) Filters: title-only, online payment, date range
   const baseAll = await getJson('/api/search?q=iphone');
   const titleOnly = await getJson(`/api/search?q=iphone&titleOnly=1`);

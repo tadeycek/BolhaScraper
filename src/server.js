@@ -544,6 +544,27 @@ app.get('/api/search', async (req, res) => {
   });
 });
 
+// Single listing details for the in-app listing view (description, photos, attributes, seller).
+app.get('/api/listing/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid listing id' });
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+  // Only allow bolha.com listing URLs (used for the API slug and the HTML fallback fetch).
+  const url = /^https:\/\/www\.bolha\.com\//.test(rawUrl) ? rawUrl : '';
+  try {
+    let detail = store.getDetailCache(id);
+    const cached = Boolean(detail);
+    if (!detail) {
+      const pd = await bolha.detail(id, url);
+      detail = normalizeDetail(pd);
+      store.setDetailCache(id, detail);
+    }
+    res.json({ id, cached, detail });
+  } catch (e) {
+    res.status(502).json({ error: e.message || 'Could not fetch listing details' });
+  }
+});
+
 app.get('/api/aggregations', async (req, res) => {
   const filters = parseFilters(req.query);
   const key = `agg:${JSON.stringify([filters.q, filters.categoryId])}`;
